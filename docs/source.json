@@ -8,14 +8,14 @@
       "bundleIdentifier": "com.keywordblocker.app",
       "developerName": "david-toma",
       "subtitle": "Block Safari tabs containing blocked words",
-      "version": "1.0.0",
-      "versionDate": "2026-11-19",
-      "versionDescription": "Initial release",
+      "version": "1.1.0",
+      "versionDate": "2026-12-10",
+      "versionDescription": "See https://github.com/david-toma/KeywordTabKiller/releases/tag/v1.1.0",
       "downloadURL": "https://github.com/david-toma/KeywordTabKiller/releases/latest/download/KeywordBlocker.ipa",
       "localizedDescription": "Safari extension that instantly blocks or closes any tab whose address, search query or title contains a word from your block list. Whole-word matching, exceptions and an optional removal delay.",
       "iconURL": "https://david-toma.github.io/KeywordTabKiller/icon.png",
       "tintColor": "D62828",
-      "size": 78503,
+      "size": 194109,
       "minOSVersion": "15.0"
     }
   ],
