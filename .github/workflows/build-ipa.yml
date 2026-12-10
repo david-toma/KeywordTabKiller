@@ -2,15 +2,43 @@ name: Build IPA
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Matcher tests
+        run: node --test tests/*.test.js
+
+      - name: Check versions match
+        run: |
+          APP_VERSION=$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)
+          EXT_VERSION=$(node -p "require('./Extension/Resources/manifest.json').version")
+          echo "app=$APP_VERSION extension=$EXT_VERSION"
+          if [ -z "$APP_VERSION" ] || [ "$APP_VERSION" != "$EXT_VERSION" ]; then
+            echo "::error::MARKETING_VERSION in project.yml ($APP_VERSION) and manifest.json version ($EXT_VERSION) must match"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ "${GITHUB_REF_NAME#v}" != "$APP_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $APP_VERSION"
+            exit 1
+          fi
+
   build:
+    needs: test
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +64,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build | tee build.log | tail -n 40
 
+      - name: Show compiler errors
+        if: failure()
+        run: grep -E "error:" build.log | head -n 50 || true
+
       - name: Pseudo-sign entitlements (so AltStore sees the App Group)
         run: |
           APP="build/Build/Products/Release-iphoneos/KeywordBlocker.app"
@@ -49,7 +81,7 @@ jobs:
           mkdir Payload
           cp -R "$APP" Payload/
           zip -qry KeywordBlocker.ipa Payload
-          unzip -l KeywordBlocker.ipa | head -n 30
+          unzip -l KeywordBlocker.ipa | head -n 40
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -62,3 +94,38 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: KeywordBlocker.ipa
+
+  # After a release, write its version, date and real IPA size into the AltStore source.
+  update-source:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: KeywordBlocker-ipa
+
+      - name: Update docs/source.json
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          SIZE=$(stat -c %s KeywordBlocker.ipa)
+          DATE=$(date -u +%Y-%m-%d)
+          jq --arg v "$VERSION" --arg d "$DATE" --argjson s "$SIZE" \
+             --arg notes "See https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
+             '.apps[0].version = $v | .apps[0].versionDate = $d | .apps[0].size = $s | .apps[0].versionDescription = $notes' \
+             docs/source.json > source.tmp
+          mv source.tmp docs/source.json
+          rm KeywordBlocker.ipa
+          git diff
+
+      - name: Commit to main
+        run: |
+          if git diff --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Update AltStore source for ${GITHUB_REF_NAME} [skip ci]"
+          git push origin HEAD:main

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Keyword Tab Killer",
-  "description": "Closes the tab as soon as its URL or search query contains a blocked word.",
-  "version": "1.0.0",
+  "description": "Blocks or closes a tab as soon as its address, search query or title contains a blocked word.",
+  "version": "1.1.0",
   "icons": {
     "48": "icon-48.png",
     "96": "icon-96.png",
@@ -10,9 +10,22 @@
     "256": "icon-256.png"
   },
   "background": {
-    "scripts": ["background.js"],
+    "scripts": ["matcher.js", "background.js"],
     "persistent": false
   },
-  "permissions": ["tabs", "webNavigation", "nativeMessaging", "storage"],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["blocked.html", "blocked.css", "blocked.js", "icon-128.png"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "permissions": ["tabs", "webNavigation", "nativeMessaging", "storage", "declarativeNetRequestWithHostAccess"],
   "host_permissions": ["<all_urls>"]
 }

@@ -1,7 +1,7 @@
 import SafariServices
 import os.log
 
-/// Receives native messages from background.js and replies with the blocked-word list.
+/// Receives native messages from background.js and replies with the blocker config.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private let log = Logger(subsystem: "com.keywordblocker.app.extension", category: "native")
 
@@ -10,10 +10,12 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         let message = request?.userInfo?[SFExtensionMessageKey]
         log.debug("Received message: \(String(describing: message), privacy: .public)")
 
-        let keywords = SharedStore.load()
+        // Both "getConfig" (v2) and "getKeywords" (v1) get the full payload; it includes
+        // the v1 "keywords" array too. load() also applies any delayed changes that are due.
+        let config = SharedStore.load()
 
         let response = NSExtensionItem()
-        response.userInfo = [SFExtensionMessageKey: ["keywords": keywords]]
+        response.userInfo = [SFExtensionMessageKey: config.extensionPayload]
         context.completeRequest(returningItems: [response], completionHandler: nil)
     }
 }

@@ -1,71 +1,43 @@
 "use strict";
 
+// Loaded after matcher.js (see manifest.json), which defines self.KTKMatcher.
 const api = typeof browser !== "undefined" ? browser : chrome;
+const M = self.KTKMatcher;
 
 // Safari ignores the application id, but the argument is still required.
 const NATIVE_APP_ID = "com.keywordblocker.app";
-const CACHE_KEY = "blockedKeywords";
+const CACHE_KEY = "blockerConfig";
+const LEGACY_CACHE_KEY = "blockedKeywords";
 const SYNC_INTERVAL_MS = 2000;
+const BLOCKED_PAGE = "blocked.html";
 
-let keywords = [];          // normalized
+let config = M.compileConfig({});
+let configKey = "";         // JSON of the raw config, to detect changes
 let cacheLoaded = null;     // Promise
 let firstSync = null;       // Promise
 let syncing = null;         // Promise
 let lastSync = 0;
-const closing = new Set();  // tab ids currently being closed
+const recentlyBlocked = new Map(); // tabId -> time, so one navigation isn't handled twice
 
-// ---------- text helpers ----------
+// ---------- config (native app + local cache) ----------
 
-// Decode %XX and '+' (as space). Handles double-encoding and malformed sequences.
-function safeDecode(input) {
-  let s = String(input).replace(/\+/g, " ");
-  for (let i = 0; i < 3; i++) {
-    let next;
-    try {
-      next = decodeURIComponent(s);
-    } catch (_) {
-      // Malformed sequence somewhere: decode valid runs only.
-      next = s.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
-        try { return decodeURIComponent(run); } catch (_) { return run; }
-      });
-    }
-    if (next === s) break;
-    s = next;
-  }
-  return s;
-}
-
-// Lowercase, strip accents, collapse whitespace.
-function normalize(s) {
-  return String(s)
-    .normalize("NFKC")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function findBlockedWord(url) {
-  if (!/^https?:/i.test(url) || keywords.length === 0) return null;
-  const decoded = normalize(safeDecode(url));
-  const spaced = decoded.replace(/[-_]+/g, " ");
-  for (const kw of keywords) {
-    if (decoded.includes(kw) || spaced.includes(kw)) return kw;
-  }
-  return null;
-}
-
-// ---------- keyword list (native + cache) ----------
-
-function setKeywords(list) {
-  keywords = (Array.isArray(list) ? list : []).map(normalize).filter(Boolean);
+// Returns true when the config actually changed.
+function applyRaw(raw) {
+  const key = JSON.stringify(raw || {});
+  if (key === configKey) return false;
+  configKey = key;
+  config = M.compileConfig(raw);
+  updateSafariRules();
+  return true;
 }
 
 function loadCache() {
   return api.storage.local
-    .get(CACHE_KEY)
-    .then((res) => setKeywords(res && res[CACHE_KEY]))
+    .get([CACHE_KEY, LEGACY_CACHE_KEY])
+    .then((res) => {
+      const raw = res && (res[CACHE_KEY] || (res[LEGACY_CACHE_KEY] && { keywords: res[LEGACY_CACHE_KEY] }));
+      if (raw) applyRaw(raw);
+    })
     .catch((e) => console.warn("cache load failed", e));
 }
 
@@ -75,12 +47,15 @@ function syncFromNative(force = false) {
   if (!force && now - lastSync < SYNC_INTERVAL_MS) return Promise.resolve();
   lastSync = now;
   syncing = api.runtime
-    .sendNativeMessage(NATIVE_APP_ID, { type: "getKeywords" })
+    .sendNativeMessage(NATIVE_APP_ID, { type: "getConfig" })
     .then((resp) => {
-      if (resp && Array.isArray(resp.keywords)) {
-        setKeywords(resp.keywords);
-        return api.storage.local.set({ [CACHE_KEY]: resp.keywords });
-      }
+      if (!resp || !(Array.isArray(resp.rules) || Array.isArray(resp.keywords))) return;
+      const changed = applyRaw(resp);
+      return api.storage.local.set({ [CACHE_KEY]: resp }).then(() => {
+        // The list changed (e.g. a word was just added): re-check every open tab,
+        // including the one whose navigation triggered this sync. Not awaited on purpose.
+        if (changed) scanAllTabs();
+      });
     })
     .catch((e) => console.warn("native sync failed", e))
     .finally(() => { syncing = null; });
@@ -94,35 +69,111 @@ async function ensureReady() {
   await firstSync;
 }
 
+// ---------- Safari blocking rules (fast path) ----------
+
+let rulesQueue = Promise.resolve();
+
+function updateSafariRules() {
+  const dnr = api.declarativeNetRequest;
+  if (!dnr || typeof dnr.updateDynamicRules !== "function") return;
+  rulesQueue = rulesQueue
+    .then(async () => {
+      const addRules = M.dnrRulesFor(config, "/" + BLOCKED_PAGE);
+      const existing = await dnr.getDynamicRules();
+      await dnr.updateDynamicRules({ removeRuleIds: existing.map((r) => r.id), addRules });
+    })
+    .catch((e) => console.warn("blocking rules update failed", e));
+}
+
 // ---------- blocking ----------
 
-async function check(tabId, url) {
+function blockedPageUrl(word) {
+  return api.runtime.getURL(BLOCKED_PAGE) + "?w=" + encodeURIComponent(word);
+}
+
+async function block(tabId, word) {
+  const last = recentlyBlocked.get(tabId);
+  if (last && Date.now() - last < 1000) return;
+  recentlyBlocked.set(tabId, Date.now());
+  setTimeout(() => recentlyBlocked.delete(tabId), 1000);
+
+  try {
+    if (config.blockAction === "closeTab") await api.tabs.remove(tabId);
+    else await api.tabs.update(tabId, { url: blockedPageUrl(word) });
+  } catch (e) {
+    console.warn("blocking tab failed", e);
+  }
+}
+
+// `title` is only passed when it belongs to `url` (never a stale title from the previous page).
+async function check(tabId, url, title) {
   if (typeof tabId !== "number" || tabId < 0 || !url) return;
   await ensureReady();
   syncFromNative(); // throttled background refresh, not awaited
 
-  const hit = findBlockedWord(url);
-  if (!hit || closing.has(tabId)) return;
+  let hit = M.checkUrl(url, config);
+  if (!hit && title && config.checkPageTitle) hit = M.checkTitle(title, url, config);
+  if (hit) await block(tabId, hit);
+}
 
-  closing.add(tabId);
+async function scanAllTabs() {
   try {
-    await api.tabs.remove(tabId);
+    await ensureReady();
+    const tabs = await api.tabs.query({});
+    await Promise.all(tabs.map((t) => (t.url ? check(t.id, t.url, t.title) : null)));
   } catch (e) {
-    console.warn("tabs.remove failed", e);
-  } finally {
-    setTimeout(() => closing.delete(tabId), 1000);
+    console.warn("tab scan failed", e);
   }
 }
 
-// Listeners must be registered synchronously at top level (non-persistent background).
-api.webNavigation.onBeforeNavigate.addListener((details) => {
-  if (details.frameId === 0) check(details.tabId, details.url);
+// ---------- listeners ----------
+// Must be registered synchronously at top level (non-persistent background).
+
+api.webNavigation.onBeforeNavigate.addListener((d) => {
+  if (d.frameId === 0) check(d.tabId, d.url);
 });
+
+// In-page navigation (pushState / #hash), used by Google, YouTube, Reddit and others.
+// Not every Safari version has these events; content.js covers those cases too.
+for (const name of ["onHistoryStateUpdated", "onReferenceFragmentUpdated"]) {
+  const event = api.webNavigation[name];
+  if (event && typeof event.addListener === "function") {
+    event.addListener((d) => {
+      if (d.frameId === 0) check(d.tabId, d.url);
+    });
+  }
+}
 
 api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const url = changeInfo.url || (changeInfo.status === "loading" ? tab && tab.url : null);
   if (url) check(tabId, url);
+  if (changeInfo.title && tab && tab.url) check(tabId, tab.url, changeInfo.title);
 });
 
-api.runtime.onInstalled.addListener(() => syncFromNative(true));
-api.runtime.onStartup.addListener(() => syncFromNative(true));
+api.tabs.onActivated.addListener(({ tabId }) => {
+  api.tabs
+    .get(tabId)
+    .then((tab) => tab && tab.url && check(tab.id, tab.url, tab.title))
+    .catch(() => {});
+});
+
+api.runtime.onMessage.addListener((msg, sender) => {
+  const tabId = sender && sender.tab && sender.tab.id;
+  if (!msg || typeof tabId !== "number") return;
+
+  if (msg.type === "page") {
+    // From content.js: current URL and title of the top frame.
+    check(tabId, msg.url, msg.title);
+  } else if (msg.type === "closeTab") {
+    // From the blocked page's "Close tab" button.
+    return api.tabs.remove(tabId).catch(() => {});
+  } else if (msg.type === "blockedPageShown") {
+    // Safari's own blocking rules always redirect to the blocked page; honor "close the tab".
+    return ensureReady().then(() => {
+      if (config.blockAction === "closeTab") return api.tabs.remove(tabId).catch(() => {});
+    });
+  }
+});
+
+api.runtime.onInstalled.addListener(() => syncFromNative(true).then(scanAllTabs));
+api.runtime.onStartup.addListener(() => syncFromNative(true).then(scanAllTabs));
