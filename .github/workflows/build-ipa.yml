@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Matcher tests
+      - name: Extension tests
         run: node --test tests/*.test.js
 
       - name: Check versions match
