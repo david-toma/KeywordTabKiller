@@ -29,6 +29,7 @@ struct ContentView: View {
                 blockedWordsSection
                 allowSection
                 settingsSection
+                statusSection
                 Section(header: Text("Setup")) {
                     Text("Settings → Safari → Extensions → Keyword Tab Killer → turn on and set “All Websites” to Allow. On iOS 18+: Settings → Apps → Safari → Extensions.")
                         .font(.footnote)
@@ -146,6 +147,22 @@ struct ContentView: View {
             }
             if let pending = config.pendingChange(of: .setDelay) {
                 pendingRow(Text("Changes to \(KeywordStore.delayLabel(Int(pending.value) ?? 0)) in "), pending)
+            }
+        }
+    }
+
+    private var statusSection: some View {
+        Section(
+            header: Text("Extension status"),
+            footer: Text("Updates when you open a page in Safari. If it never does, the extension is off, not allowed on websites, or can't reach the app's storage.")
+        ) {
+            if let date = store.lastContact {
+                Text("Last contact: ") + Text(date, style: .relative) + Text(" ago")
+            } else {
+                Text("The extension has never contacted the app.").foregroundColor(.orange)
+            }
+            ForEach(Array(store.problems.enumerated()), id: \.offset) { item in
+                Text(item.element).font(.caption).foregroundColor(.orange)
             }
         }
     }

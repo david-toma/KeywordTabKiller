@@ -2,6 +2,8 @@ import Foundation
 
 final class KeywordStore: ObservableObject {
     @Published private(set) var config = BlockerConfig()
+    @Published private(set) var lastContact: Date?
+    @Published private(set) var problems: [String] = []
 
     struct DelayOption: Hashable {
         let minutes: Int
@@ -25,6 +27,8 @@ final class KeywordStore: ObservableObject {
     func reload() {
         let latest = SharedStore.load()
         if latest != config { config = latest }
+        lastContact = SharedStore.lastContact
+        problems = SharedStore.problems
     }
 
     /// Edits the latest stored config (the extension may have applied due changes) and saves it.

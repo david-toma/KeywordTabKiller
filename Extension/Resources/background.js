@@ -9,6 +9,7 @@ const NATIVE_APP_ID = "com.keywordblocker.app";
 const CACHE_KEY = "blockerConfig";
 const LEGACY_CACHE_KEY = "blockedKeywords";
 const SYNC_INTERVAL_MS = 2000;
+const NATIVE_TIMEOUT_MS = 3000;
 const BLOCKED_PAGE = "blocked.html";
 
 let config = M.compileConfig({});
@@ -17,9 +18,25 @@ let cacheLoaded = null;     // Promise
 let firstSync = null;       // Promise
 let syncing = null;         // Promise
 let lastSync = 0;
+const problems = [];        // recent error messages, shown in the app's status section
 const recentlyBlocked = new Map(); // tabId -> time, so one navigation isn't handled twice
 
+function note(what, e) {
+  console.warn(what, e);
+  problems.push(what + ": " + String((e && e.message) || e));
+  if (problems.length > 5) problems.shift();
+}
+
 // ---------- config (native app + local cache) ----------
+
+// A reply that never comes must not block every later sync.
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("no reply after " + ms + " ms")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 // Returns true when the config actually changed.
 function applyRaw(raw) {
@@ -38,7 +55,7 @@ function loadCache() {
       const raw = res && (res[CACHE_KEY] || (res[LEGACY_CACHE_KEY] && { keywords: res[LEGACY_CACHE_KEY] }));
       if (raw) applyRaw(raw);
     })
-    .catch((e) => console.warn("cache load failed", e));
+    .catch((e) => note("cache load failed", e));
 }
 
 function syncFromNative(force = false) {
@@ -46,10 +63,12 @@ function syncFromNative(force = false) {
   const now = Date.now();
   if (!force && now - lastSync < SYNC_INTERVAL_MS) return Promise.resolve();
   lastSync = now;
-  syncing = api.runtime
-    .sendNativeMessage(NATIVE_APP_ID, { type: "getConfig" })
+  const message = { type: "getConfig", problems: problems.slice() };
+  syncing = withTimeout(api.runtime.sendNativeMessage(NATIVE_APP_ID, message), NATIVE_TIMEOUT_MS)
     .then((resp) => {
-      if (!resp || !(Array.isArray(resp.rules) || Array.isArray(resp.keywords))) return;
+      if (!resp || !(Array.isArray(resp.rules) || Array.isArray(resp.keywords))) {
+        throw new Error("unexpected reply");
+      }
       const changed = applyRaw(resp);
       return api.storage.local.set({ [CACHE_KEY]: resp }).then(() => {
         // The list changed (e.g. a word was just added): re-check every open tab,
@@ -57,7 +76,7 @@ function syncFromNative(force = false) {
         if (changed) scanAllTabs();
       });
     })
-    .catch((e) => console.warn("native sync failed", e))
+    .catch((e) => note("native sync failed", e))
     .finally(() => { syncing = null; });
   return syncing;
 }
@@ -66,7 +85,8 @@ async function ensureReady() {
   if (!cacheLoaded) cacheLoaded = loadCache();
   await cacheLoaded;
   if (!firstSync) firstSync = syncFromNative(true);
-  await firstSync;
+  // With a saved list, check right away; a changed list triggers a re-check of all tabs.
+  if (!configKey) await firstSync;
 }
 
 // ---------- Safari blocking rules (fast path) ----------
@@ -82,7 +102,7 @@ function updateSafariRules() {
       const existing = await dnr.getDynamicRules();
       await dnr.updateDynamicRules({ removeRuleIds: existing.map((r) => r.id), addRules });
     })
-    .catch((e) => console.warn("blocking rules update failed", e));
+    .catch((e) => note("blocking rules update failed", e));
 }
 
 // ---------- blocking ----------
@@ -101,7 +121,9 @@ async function block(tabId, word) {
     if (config.blockAction === "closeTab") await api.tabs.remove(tabId);
     else await api.tabs.update(tabId, { url: blockedPageUrl(word) });
   } catch (e) {
-    console.warn("blocking tab failed", e);
+    note("blocking tab failed", e);
+    // If Safari refuses the blocked page, closing the tab is better than leaving it open.
+    if (config.blockAction !== "closeTab") await api.tabs.remove(tabId).catch(() => {});
   }
 }
 
@@ -122,7 +144,7 @@ async function scanAllTabs() {
     const tabs = await api.tabs.query({});
     await Promise.all(tabs.map((t) => (t.url ? check(t.id, t.url, t.title) : null)));
   } catch (e) {
-    console.warn("tab scan failed", e);
+    note("tab scan failed", e);
   }
 }
 

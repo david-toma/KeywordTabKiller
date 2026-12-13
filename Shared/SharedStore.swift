@@ -191,6 +191,8 @@ enum SharedStore {
     static let baseGroup = "group.com.keywordblocker.shared"
     static let configKey = "blockerConfig.v2"
     static let legacyKeywordsKey = "blockedKeywords"
+    static let lastContactKey = "extensionLastContact"
+    static let problemsKey = "extensionProblems"
 
     /// AltStore / SideStore rewrite the App Group id (they append the Team ID) when they
     /// re-sign with a free account, and publish the new id in the Info.plist key
@@ -254,6 +256,18 @@ enum SharedStore {
         if config.applyDuePending() { save(config) }
         return config
     }
+
+    // MARK: Extension status
+
+    /// Written by the extension on every request so the app can show whether it is running
+    /// and whether both sides really share the same storage.
+    static func recordContact(problems: [String]) {
+        defaults.set(Date(), forKey: lastContactKey)
+        defaults.set(problems, forKey: problemsKey)
+    }
+
+    static var lastContact: Date? { defaults.object(forKey: lastContactKey) as? Date }
+    static var problems: [String] { defaults.stringArray(forKey: problemsKey) ?? [] }
 
     static func save(_ config: BlockerConfig) {
         if let data = try? JSONEncoder().encode(config) {
