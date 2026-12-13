@@ -11,8 +11,17 @@
   let lastTitle = "";
   let blocking = false;
 
+  function send(msg) {
+    try {
+      const p = api.runtime.sendMessage(msg);
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch (_) {
+      // Extension reloaded or unavailable; nothing to do.
+    }
+  }
+
   function showOverlay(word) {
-    // Last resort when Safari refuses to open the blocked page.
+    // Last resort when Safari doesn't close the tab or open the blocked page.
     const box = document.createElement("div");
     box.textContent = "Page blocked: “" + word + "”";
     box.style.cssText =
@@ -28,11 +37,14 @@
       M.checkUrl(url, config) || (config.checkPageTitle ? M.checkTitle(document.title, url, config) : null);
     if (!word) return;
     blocking = true;
-    // In "close the tab" mode the blocked page asks background.js to close it.
-    try {
-      location.replace(api.runtime.getURL("blocked.html") + "?w=" + encodeURIComponent(word));
-    } catch (_) {
-      // The overlay below still covers the page.
+    if (config.blockAction === "closeTab") {
+      send({ type: "closeTab" }); // only background.js can close tabs
+    } else {
+      try {
+        location.replace(api.runtime.getURL("blocked.html") + "?w=" + encodeURIComponent(word));
+      } catch (_) {
+        // The overlay below still covers the page.
+      }
     }
     setTimeout(() => showOverlay(word), 800); // only runs if the page is still here
   }
@@ -44,12 +56,7 @@
     lastUrl = url;
     lastTitle = title;
     checkPage();
-    try {
-      const p = api.runtime.sendMessage({ type: "page", url, title });
-      if (p && typeof p.catch === "function") p.catch(() => {});
-    } catch (_) {
-      // Extension reloaded or unavailable; nothing to do.
-    }
+    if (!blocking) send({ type: "page", url, title });
   }
 
   function useConfig(raw) {

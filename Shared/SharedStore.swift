@@ -34,15 +34,17 @@ struct BlockerConfig: Equatable {
     /// Exceptions: a domain (e.g. "wikipedia.org") is never blocked; any other entry is a phrase
     /// that is ignored while matching (e.g. "class" when "ass" is blocked).
     var allow: [String] = []
-    var blockAction: BlockAction = .blockPage
+    var blockAction: BlockAction = .closeTab
     var checkPageTitle = false
     var removalDelayMinutes = 0
     var pending: [PendingChange] = []
+    /// 2 = saved by 1.1.2 or later, where closing the tab is the default again.
+    var settingsVersion = 2
 }
 
 extension BlockerConfig: Codable {
     enum CodingKeys: String, CodingKey {
-        case rules, allow, blockAction, checkPageTitle, removalDelayMinutes, pending
+        case rules, allow, blockAction, checkPageTitle, removalDelayMinutes, pending, settingsVersion
     }
 
     // Every field is optional so older or partial data still decodes.
@@ -50,7 +52,11 @@ extension BlockerConfig: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         rules = try c.decodeIfPresent([BlockRule].self, forKey: .rules) ?? []
         allow = try c.decodeIfPresent([String].self, forKey: .allow) ?? []
-        blockAction = (try? c.decodeIfPresent(BlockAction.self, forKey: .blockAction)) ?? .blockPage
+        // 1.1.0 and 1.1.1 saved "blockPage" as their default, so go back to closing once.
+        let savedVersion = try c.decodeIfPresent(Int.self, forKey: .settingsVersion) ?? 1
+        let savedAction = (try? c.decodeIfPresent(BlockAction.self, forKey: .blockAction)) ?? .closeTab
+        blockAction = savedVersion >= 2 ? savedAction : .closeTab
+        settingsVersion = 2
         checkPageTitle = try c.decodeIfPresent(Bool.self, forKey: .checkPageTitle) ?? false
         removalDelayMinutes = try c.decodeIfPresent(Int.self, forKey: .removalDelayMinutes) ?? 0
         pending = (try? c.decodeIfPresent([PendingChange].self, forKey: .pending)) ?? []
@@ -64,6 +70,7 @@ extension BlockerConfig: Codable {
         try c.encode(checkPageTitle, forKey: .checkPageTitle)
         try c.encode(removalDelayMinutes, forKey: .removalDelayMinutes)
         try c.encode(pending, forKey: .pending)
+        try c.encode(settingsVersion, forKey: .settingsVersion)
     }
 }
 

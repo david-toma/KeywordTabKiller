@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Keyword Tab Killer",
   "description": "Blocks or closes a tab as soon as its address, search query or title contains a blocked word.",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "icons": {
     "48": "icon-48.png",
     "96": "icon-96.png",

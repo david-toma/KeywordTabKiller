@@ -40,7 +40,7 @@ function background({ native, cached, updateFails = false }) {
         if (updateFails) throw new Error("refused");
         log.push(["update", id, o.url]);
       },
-      query: async () => [], get: async () => null, onUpdated: event(), onActivated: event(),
+      query: async () => [], get: async (id) => ({ id, url: "" }), onUpdated: event(), onActivated: event(),
     },
     webNavigation: { onBeforeNavigate: event() },
   };
@@ -73,10 +73,11 @@ test("background closes the tab when the blocked page can't be opened", async ()
 
 function page({ url, saved }) {
   const replaced = [];
+  const sent = [];
   const changed = event();
   const browser = {
     // background.js is not running: messages never get an answer.
-    runtime: { sendMessage: () => new Promise(() => {}), getURL: (p) => BASE + p },
+    runtime: { sendMessage: (m) => { sent.push(m.type); return new Promise(() => {}); }, getURL: (p) => BASE + p },
     storage: { local: { get: async () => (saved ? { blockerConfig: saved } : {}) }, onChanged: changed },
   };
   load(["matcher.js", "content.js"], {
@@ -89,7 +90,7 @@ function page({ url, saved }) {
     addEventListener() {},
     setInterval() {},
   });
-  return { replaced, changed };
+  return { replaced, changed, sent };
 }
 
 test("page blocks itself from the saved list without the background script", async () => {
@@ -104,4 +105,20 @@ test("page stays open when nothing matches, and is blocked once the list changes
   assert.deepEqual(p.replaced, []);
   p.changed.fire({ blockerConfig: { newValue: CONFIG } });
   assert.deepEqual(p.replaced, [BASE + "blocked.html?w=casino"]);
+});
+
+const { blockAction, ...DEFAULTS } = CONFIG; // no blockAction: the default applies
+
+test("by default the background script closes the tab and never opens the blocked page", async () => {
+  const b = background({ native: async () => DEFAULTS });
+  b.visit("https://example.com/casino");
+  await wait(100);
+  assert.deepEqual(b.log, [["remove", 1]]);
+});
+
+test("by default the page asks to be closed and never opens the blocked page", async () => {
+  const p = page({ url: "https://example.com/casino", saved: DEFAULTS });
+  await wait(20);
+  assert.deepEqual(p.replaced, []);
+  assert.ok(p.sent.includes("closeTab"));
 });

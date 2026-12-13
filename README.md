@@ -13,11 +13,11 @@ Words and settings are managed in the app and shared with the extension through 
   count as spaces.
 - **Exceptions.** A site (`wikipedia.org`) is never blocked, subdomains included. Any other entry
   is a phrase that is ignored while matching (allow `class` so a blocked `ass` skips `classes.com`).
-- **Blocked page or close.** By default the tab shows which word matched, with *Go back* and
-  *Close tab*. Closing the tab directly is a setting.
+- **Close or blocked page.** By default the tab is closed. A setting shows a "Page blocked" screen
+  instead, with the matched word, *Go back* and *Close tab*.
 - **Catches in-page navigation** (Google, YouTube, Reddit…) through `webNavigation` history events
   and a small content script, re-checks all open tabs when the list changes, and can check page titles.
-- **Fast path.** Plain *contains* words are also installed as Safari blocking rules
+- **Fast path.** In blocked-page mode, plain *contains* words are also installed as Safari blocking rules
   (`declarativeNetRequest`), which stop the page before it loads. Everything else is handled by the script.
 - **Removal delay** (off / 10 min / 1 h / 24 h). With a delay, removing a word, adding an exception,
   turning off the title check and shortening the delay only take effect after the delay, and can be

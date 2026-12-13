@@ -83,7 +83,7 @@
       rules,
       allowSites,
       allowPhrases,
-      blockAction: raw.blockAction === "closeTab" ? "closeTab" : "blockPage",
+      blockAction: raw.blockAction === "blockPage" ? "blockPage" : "closeTab",
       checkPageTitle: !!raw.checkPageTitle,
     };
   }
@@ -162,6 +162,8 @@
 
   function dnrRulesFor(cfg, blockedPagePath) {
     const out = [];
+    // Safari's rules can only redirect, not close a tab, so closing is left to the scripts.
+    if (cfg.blockAction === "closeTab") return out;
     let id = 1;
     for (const rule of cfg.rules) {
       if (out.length >= MAX_DNR_RULES) break;

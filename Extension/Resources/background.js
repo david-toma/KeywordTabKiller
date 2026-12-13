@@ -121,6 +121,9 @@ async function block(tabId, word) {
     if (config.blockAction === "closeTab") await api.tabs.remove(tabId);
     else await api.tabs.update(tabId, { url: blockedPageUrl(word) });
   } catch (e) {
+    // The page may have asked for the same tab to be closed a moment earlier.
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    if (!tab) return;
     note("blocking tab failed", e);
     // If Safari refuses the blocked page, closing the tab is better than leaving it open.
     if (config.blockAction !== "closeTab") await api.tabs.remove(tabId).catch(() => {});
@@ -190,7 +193,7 @@ api.runtime.onMessage.addListener((msg, sender) => {
     // From the blocked page's "Close tab" button.
     return api.tabs.remove(tabId).catch(() => {});
   } else if (msg.type === "blockedPageShown") {
-    // Safari's own blocking rules always redirect to the blocked page; honor "close the tab".
+    // Reached through a rule or setting from before "close the tab" was selected.
     return ensureReady().then(() => {
       if (config.blockAction === "closeTab") return api.tabs.remove(tabId).catch(() => {});
     });

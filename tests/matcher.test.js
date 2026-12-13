@@ -91,16 +91,18 @@ test("non-web URLs and empty lists never match", () => {
 test("compileConfig accepts the v1 payload and dedupes", () => {
   const c = cfg({ keywords: ["Casino", "casino", " poker "] });
   assert.deepEqual(c.rules, contains("casino", "poker"));
-  assert.equal(c.blockAction, "blockPage");
+  assert.equal(c.blockAction, "closeTab");
   assert.equal(c.checkPageTitle, false);
-  assert.equal(cfg({ blockAction: "closeTab" }).blockAction, "closeTab");
+  assert.equal(cfg({ blockAction: "blockPage" }).blockAction, "blockPage");
 });
 
 test("Safari rules: only plain contains words, skipping overlapping exceptions", () => {
   const c = cfg({
     rules: [...contains("casino", "ass", "online casino", "cásino"), ...whole("poker")],
     allow: ["class", "wikipedia.org"],
+    blockAction: "blockPage",
   });
+  assert.deepEqual(M.dnrRulesFor({ ...c, blockAction: "closeTab" }, "/blocked.html"), []);
   const rules = M.dnrRulesFor(c, "/blocked.html");
   const redirects = rules.filter((r) => r.action.type === "redirect");
   assert.deepEqual(redirects.map((r) => r.condition.urlFilter), ["casino"]);

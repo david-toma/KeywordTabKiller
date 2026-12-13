@@ -125,8 +125,8 @@ struct ContentView: View {
                 get: { config.blockAction },
                 set: { store.setBlockAction($0) }
             )) {
-                Text("Show blocked page").tag(BlockAction.blockPage)
                 Text("Close the tab").tag(BlockAction.closeTab)
+                Text("Show blocked page").tag(BlockAction.blockPage)
             }
 
             Toggle("Also check page titles", isOn: Binding(
@@ -178,7 +178,7 @@ struct ContentView: View {
     }
 
     private var settingsFooter: String {
-        "The blocked page shows which word matched and lets you go back or close the tab. "
+        "Show blocked page keeps the tab open and tells you which word matched. "
             + "Page titles catch pages whose address looks harmless. "
             + "With a removal delay, removing words, adding exceptions, turning off the title check "
             + "and shortening the delay only take effect after the delay."
